@@ -455,7 +455,7 @@ def _rhs(time: jax.Array, state: AbstractSpecies, system: TransportSystem | Mixe
 
 
 def make_solver(
-    *, t_max, t_points, rtol=1e-8, atol=1e-8, solver=None, t0=0, dt0=None, device=None
+    *, t_max, t_points, rtol=1e-8, atol=1e-8, solver=None, t0=0, dt0=None, device=None, stepsize_controller=None
 ):
     """
     Create a JIT-compiled solver function for reactix simulations.
@@ -481,6 +481,9 @@ def make_solver(
         Initial time step. Default is None (auto).
     device : jax.Device, optional
         JAX device to run on. Default is CPU.
+    stepsize_controller : diffrax.AbstractStepSizeController, optional
+        Step size controller for adaptive time stepping. Default is PIDController
+        with specified tolerances (atol and rtol).
 
     Returns
     -------
@@ -500,10 +503,11 @@ def make_solver(
         device = jax.devices("cpu")[0]
 
     term = diffrax.ODETerm(_rhs)
-    stepsize_controller = diffrax.PIDController(
-        rtol=rtol,
-        atol=atol,
-    )
+    if stepsize_controller is None:
+        stepsize_controller = diffrax.PIDController(
+            rtol=rtol,
+            atol=atol,
+        )
     t_vals = diffrax.SaveAt(ts=t_points)
 
     @eqx.filter_jit(device=device)
