@@ -12,7 +12,7 @@ Assumes float64 (jax.config.update("jax_enable_x64", True)) and a flat array sta
 """
 
 import functools
-from typing import Any
+from typing import Any, Callable
 
 import equinox as eqx
 import jax
@@ -34,18 +34,54 @@ def _gbtrs(lu, ipiv, rhs, trans, l, u):
 
 
 # ------------------------------------------------------- band extraction
-def extract_band(operator, l, u):
-    """Diagonal-ordered band, shape (l + u + 1, n), via l + u + 1 mat-vecs.
-
-    Uses the same compression trick as Lineax's tridiagonal path: colour column j
-    by j % (l + u + 1). Within any row only l + u + 1 consecutive columns are
-    nonzero, so no two of them collide, and A[i, j] == compressed[j % p, i].
+def extract_band(
+    operator: lx.AbstractLinearOperator, l: int, u: int, flatten: Callable, unflatten: Callable
+) -> jax.Array:
     """
+    Extract banded matrix from a linear operator, returning a 2D array in diagonal-ordered form.
+
+    The basic idea for extracting the band is to multiply the operator by a set of unit vectors
+    (one for each column). Since the matrix is banded, the unit vectors can be stacked to extract
+    several bands at once without any overlaps. This is the same compression trick as used in
+    Lineax's tridiagonal path: colour column j by j % (l + u + 1). Within any row only l + u + 1
+    consecutive columns are nonzero, so no two of them collide, and A[i, j] == compressed[j % p, i].
+
+    The results is stored in diagonal-ordered form, that is, the main diagonal is
+    in the center row, with the upper diagonals above and the lower diagonals below
+    (for an example, see the SciPy documentation for `scipy.linalg.solve_banded`).
+
+    Parameters
+    ----------
+    operator : lx.AbstractLinearOperator
+        The linear operator to extract the band from.
+    l : int
+        The number of lower diagonals to extract.
+    u : int
+        The number of upper diagonals to extract.
+    flatten : Callable
+        A function that flattens the input to a 1D array.
+    unflatten : Callable
+        A function that unflattens a 1D array to the original input shape.
+
+    Returns
+    -------
+    jax.Array
+        A 2D array of shape (l + u + 1, n) containing the banded matrix in diagonal-ordered form
+    """
+
+    def operator_mv(x):
+        return flatten(operator.mv(unflatten(x)))
+
     n = operator.in_size()
+    # distance between entries entries in unit vectors to avoid collisions
     p = l + u + 1
     cols = jnp.arange(n)
+    # Create stacked unit vectors
     basis = (cols[None, :] % p == jnp.arange(p)[:, None]).astype(jnp.float64)
-    compressed = jax.vmap(operator.mv)(basis)  # (p, n)
+    # Multiply matrix by the stacked unit vectors to get the compressed band
+    compressed = jax.vmap(operator_mv)(basis)  # (p, n)
+
+    # Unpack the result and store it in diagonal-ordered form.
     rows = []
     for r in range(p):
         i = cols + r - u  # ab[r, j] == A[j + r - u, j]
@@ -65,14 +101,16 @@ class Banded(lx.AbstractLinearSolver):
 
     lower: int = eqx.field(static=True)
     upper: int = eqx.field(static=True)
+    flatten: Callable[[Any], jax.Array] = eqx.field(static=True)
+    unflatten: Callable[[jax.Array], Any] = eqx.field(static=True)
 
     def init(self, operator, options: dict[str, Any]):
         del options
         n = operator.in_size()
         if n != operator.out_size():
-            raise ValueError("`Banded` requires a square operator.")
+            raise ValueError('`Banded` requires a square operator.')
         l, u = self.lower, self.upper
-        ab = extract_band(operator, l, u)
+        ab = extract_band(operator, l, u, self.flatten, self.unflatten)
         ab = jnp.concatenate([jnp.zeros((l, n)), ab])  # LAPACK workspace rows
         lu, ipiv, info = jax.pure_callback(
             functools.partial(_gbtrf, l=l, u=u),
@@ -89,6 +127,7 @@ class Banded(lx.AbstractLinearSolver):
     def compute(self, state, vector, options: dict[str, Any]):
         del options
         lu, ipiv, info, trans = state
+        vector = self.flatten(vector)
         (n,) = vector.shape
         solution = jax.pure_callback(
             functools.partial(_gbtrs, l=self.lower, u=self.upper),
@@ -99,6 +138,7 @@ class Banded(lx.AbstractLinearSolver):
             trans,
         )
         result = lx.RESULTS.where(info == 0, lx.RESULTS.successful, lx.RESULTS.singular)
+        solution = self.unflatten(solution)
         return solution, result, {}
 
     def transpose(self, state, options: dict[str, Any]):

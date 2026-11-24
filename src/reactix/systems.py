@@ -295,6 +295,13 @@ class TransportSystem:
         )
         return apply_bcs(self.bcs, time, self, state, rate)
 
+    def _flatten_state(self, state):
+        return jnp.stack(jax.tree.leaves(state)).T.ravel()
+
+    def _unflatten_state(self, flattened_state):
+        reshaped_state = flattened_state.reshape(self.cells.n_cells, -1)
+        return type(self.species_is_mobile)(*[reshaped_state[:, i] for i in range(reshaped_state.shape[1])])
+
 def _sum_reaction_rates_per_species(time: jax.Array, state: AbstractSpecies, system) -> AbstractSpecies:
     reactions = system.reactions
     if len(reactions) == 0:
