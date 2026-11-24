@@ -31,6 +31,8 @@ from reactix.reactions import (
     reaction,
 )
 
+from reactix.solver import Banded
+
 __all__ = [
     "TransportSystem",
     "MixedSystem",
@@ -45,4 +47,5 @@ __all__ = [
     "SpatiallyVarying",
     "KineticReaction",
     "reaction",
+    "Banded",
 ]
