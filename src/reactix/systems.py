@@ -10,6 +10,7 @@ import diffrax
 from dataclasses import dataclass, field
 from typing import Callable, Any
 
+from reactix.solver import Banded
 from reactix.species import AbstractSpecies
 from reactix.reactions import KineticReaction, _make_spatial_jaxtree
 from reactix.transport import (
@@ -215,6 +216,9 @@ class TransportSystem:
                 "to support spatial operations. Plain objects are not supported."
             )
 
+        cls.state_treedef = jax.tree.structure(species_is_mobile)
+        cls.n_species = len(jax.tree_util.tree_leaves(species_is_mobile))
+
         return cls(
             cells=cells,
             advection=advection,
@@ -294,6 +298,38 @@ class TransportSystem:
             reaction_rates,
         )
         return apply_bcs(self.bcs, time, self, state, rate)
+
+    def _flatten_state(self, state):
+        return jnp.stack(jax.tree.leaves(state)).T.ravel()
+
+    def _unflatten_state(self, flattened_state):
+        reshaped_state = flattened_state.reshape(self.cells.n_cells, self.n_species).T
+        return self.state_treedef.unflatten(reshaped_state)
+
+    def make_linear_solver(self):
+        """
+        Create a banded linear solver for the reactive transport system.
+
+        This solver makes use of the banded structure of the Jacobian matrix arising from the discretization
+        of the transport equations. It can be passed to diffrax when using implicit solvers for stiff systems.
+
+        Due to the slope limiter in the advection scheme, the _two_ cells before and after can affect the value
+        of cell i. Therefore, the bandwidth of the Jacobian is 2 * `n_species` in each direction, where
+        `n_species` is the number of species in the system.
+
+        Returns
+        -------
+        Banded
+            A banded linear solver based on lineax, configured for the system's number of species.
+        """
+        band_width = 2 * self.n_species
+        return Banded(
+            lower=band_width,
+            upper=band_width,
+            flatten=self._flatten_state,
+            unflatten=self._unflatten_state,
+        )
+
 
 def _sum_reaction_rates_per_species(time: jax.Array, state: AbstractSpecies, system) -> AbstractSpecies:
     reactions = system.reactions
@@ -455,7 +491,7 @@ def _rhs(time: jax.Array, state: AbstractSpecies, system: TransportSystem | Mixe
 
 
 def make_solver(
-    *, t_max, t_points, rtol=1e-8, atol=1e-8, solver=None, t0=0, dt0=None, device=None
+    *, t_max, t_points, rtol=1e-8, atol=1e-8, solver=None, t0=0, dt0=None, device=None, stepsize_controller=None
 ):
     """
     Create a JIT-compiled solver function for reactix simulations.
@@ -481,6 +517,9 @@ def make_solver(
         Initial time step. Default is None (auto).
     device : jax.Device, optional
         JAX device to run on. Default is CPU.
+    stepsize_controller : diffrax.AbstractStepSizeController, optional
+        Step size controller for adaptive time stepping. Default is PIDController
+        with specified tolerances (atol and rtol).
 
     Returns
     -------
@@ -500,10 +539,11 @@ def make_solver(
         device = jax.devices("cpu")[0]
 
     term = diffrax.ODETerm(_rhs)
-    stepsize_controller = diffrax.PIDController(
-        rtol=rtol,
-        atol=atol,
-    )
+    if stepsize_controller is None:
+        stepsize_controller = diffrax.PIDController(
+            rtol=rtol,
+            atol=atol,
+        )
     t_vals = diffrax.SaveAt(ts=t_points)
 
     @eqx.filter_jit(device=device)
