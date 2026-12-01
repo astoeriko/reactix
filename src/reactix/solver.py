@@ -23,19 +23,19 @@ from scipy.linalg import lapack
 
 
 # --------------------------------------------------------------- host side
-def _gbtrf(ab, l, u):
-    lu, ipiv, info = lapack.dgbtrf(ab, l, u)
+def _gbtrf(ab, lower, upper):
+    lu, ipiv, info = lapack.dgbtrf(ab, lower, upper)
     return lu, ipiv.astype(np.int32), np.int32(info)
 
 
-def _gbtrs(lu, ipiv, rhs, trans, l, u):
-    x, info = lapack.dgbtrs(lu, l, u, rhs, ipiv, trans=int(trans))
+def _gbtrs(lu, ipiv, rhs, trans, lower, upper):
+    x, info = lapack.dgbtrs(lu, lower, upper, rhs, ipiv, trans=int(trans))
     return x
 
 
 # ------------------------------------------------------- band extraction
 def extract_band(
-    operator: lx.AbstractLinearOperator, l: int, u: int, flatten: Callable, unflatten: Callable
+    operator: lx.AbstractLinearOperator, lower: int, upper: int, flatten: Callable, unflatten: Callable
 ) -> jax.Array:
     """
     Extract banded matrix from a linear operator, returning a 2D array in diagonal-ordered form.
@@ -54,9 +54,9 @@ def extract_band(
     ----------
     operator : lx.AbstractLinearOperator
         The linear operator to extract the band from.
-    l : int
+    lower : int
         The number of lower diagonals to extract.
-    u : int
+    upper : int
         The number of upper diagonals to extract.
     flatten : Callable
         A function that flattens the input to a 1D array.
@@ -66,7 +66,7 @@ def extract_band(
     Returns
     -------
     jax.Array
-        A 2D array of shape (l + u + 1, n) containing the banded matrix in diagonal-ordered form
+        A 2D array of shape (lower + upper + 1, n) containing the banded matrix in diagonal-ordered form
     """
 
     def operator_mv(x):
@@ -74,7 +74,7 @@ def extract_band(
 
     n = operator.in_size()
     # distance between entries entries in unit vectors to avoid collisions
-    p = l + u + 1
+    p = lower + upper + 1
     cols = jnp.arange(n)
     # Create stacked unit vectors
     basis = (cols[None, :] % p == jnp.arange(p)[:, None]).astype(jnp.float64)
@@ -84,7 +84,7 @@ def extract_band(
     # Unpack the result and store it in diagonal-ordered form.
     rows = []
     for r in range(p):
-        i = cols + r - u  # ab[r, j] == A[j + r - u, j]
+        i = cols + r - upper  # ab[r, j] == A[j + r - u, j]
         valid = (i >= 0) & (i < n)
         rows.append(jnp.where(valid, compressed[cols % p, jnp.clip(i, 0, n - 1)], 0.0))
     return jnp.stack(rows)
@@ -113,7 +113,7 @@ class Banded(lx.AbstractLinearSolver):
         ab = extract_band(operator, lower_bandwidth, upper_bandwidth, self.flatten, self.unflatten)
         ab = jnp.concatenate([jnp.zeros((lower_bandwidth, n)), ab])  # LAPACK workspace rows
         lu, ipiv, info = jax.pure_callback(
-            functools.partial(_gbtrf, l=lower_bandwidth, u=upper_bandwidth),
+            functools.partial(_gbtrf, lower=lower_bandwidth, upper=upper_bandwidth),
             (
                 jax.ShapeDtypeStruct((2 * lower_bandwidth + upper_bandwidth + 1, n), jnp.float64),
                 jax.ShapeDtypeStruct((n,), jnp.int32),
@@ -130,7 +130,7 @@ class Banded(lx.AbstractLinearSolver):
         vector = self.flatten(vector)
         (n,) = vector.shape
         solution = jax.pure_callback(
-            functools.partial(_gbtrs, l=self.lower, u=self.upper),
+            functools.partial(_gbtrs, lower=self.lower, upper=self.upper),
             jax.ShapeDtypeStruct((n,), jnp.float64),
             lu,
             ipiv,
