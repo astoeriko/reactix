@@ -10,6 +10,7 @@ import diffrax
 from dataclasses import dataclass, field
 from typing import Callable, Any
 
+from reactix.solver import Banded
 from reactix.species import AbstractSpecies
 from reactix.reactions import KineticReaction, _make_spatial_jaxtree
 from reactix.transport import (
@@ -125,6 +126,18 @@ class TransportSystem:
 
     # TODO rename to Model, but maybe some attrisbutes in System or so?
     # TODO: retardation_factor: Species
+
+    @property
+    def n_species(self):
+        """
+        Return the number of species in the system.
+
+        Returns
+        -------
+        int
+            Number of species.
+        """
+        return len(jax.tree_util.tree_leaves(self.species_is_mobile))
 
     @classmethod
     def build(
@@ -301,6 +314,31 @@ class TransportSystem:
     def _unflatten_state(self, flattened_state):
         reshaped_state = flattened_state.reshape(self.cells.n_cells, -1)
         return type(self.species_is_mobile)(*[reshaped_state[:, i] for i in range(reshaped_state.shape[1])])
+
+    def make_linear_solver(self):
+        """
+        Create a banded linear solver for the reactive transport system.
+
+        This solver makes use of the banded structure of the Jacobian matrix arising from the discretization
+        of the transport equations. It can be passed to diffrax when using implicit solvers for stiff systems.
+
+        Due to the slope limiter in the advection scheme, the _two_ cells before and after can affect the value
+        of cell i. Therefore, the bandwidth of the Jacobian is 2 * `n_species` in each direction, where
+        `n_species` is the number of species in the system.
+
+        Returns
+        -------
+        Banded
+            A banded linear solver based on lineax, configured for the system's number of species.
+        """
+        band_width = 2 * self.n_species
+        return Banded(
+            lower=band_width,
+            upper=band_width,
+            flatten=self._flatten_state,
+            unflatten=self._unflatten_state,
+        )
+
 
 def _sum_reaction_rates_per_species(time: jax.Array, state: AbstractSpecies, system) -> AbstractSpecies:
     reactions = system.reactions
