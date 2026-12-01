@@ -109,13 +109,13 @@ class Banded(lx.AbstractLinearSolver):
         n = operator.in_size()
         if n != operator.out_size():
             raise ValueError('`Banded` requires a square operator.')
-        l, u = self.lower, self.upper
-        ab = extract_band(operator, l, u, self.flatten, self.unflatten)
-        ab = jnp.concatenate([jnp.zeros((l, n)), ab])  # LAPACK workspace rows
+        lower_bandwidth, upper_bandwidth = self.lower, self.upper
+        ab = extract_band(operator, lower_bandwidth, upper_bandwidth, self.flatten, self.unflatten)
+        ab = jnp.concatenate([jnp.zeros((lower_bandwidth, n)), ab])  # LAPACK workspace rows
         lu, ipiv, info = jax.pure_callback(
-            functools.partial(_gbtrf, l=l, u=u),
+            functools.partial(_gbtrf, l=lower_bandwidth, u=upper_bandwidth),
             (
-                jax.ShapeDtypeStruct((2 * l + u + 1, n), jnp.float64),
+                jax.ShapeDtypeStruct((2 * lower_bandwidth + upper_bandwidth + 1, n), jnp.float64),
                 jax.ShapeDtypeStruct((n,), jnp.int32),
                 jax.ShapeDtypeStruct((), jnp.int32),
             ),
