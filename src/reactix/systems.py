@@ -127,18 +127,6 @@ class TransportSystem:
     # TODO rename to Model, but maybe some attrisbutes in System or so?
     # TODO: retardation_factor: Species
 
-    @property
-    def n_species(self):
-        """
-        Return the number of species in the system.
-
-        Returns
-        -------
-        int
-            Number of species.
-        """
-        return len(jax.tree_util.tree_leaves(self.species_is_mobile))
-
     @classmethod
     def build(
         cls,
@@ -228,6 +216,9 @@ class TransportSystem:
                 "to support spatial operations. Plain objects are not supported."
             )
 
+        cls.state_treedef = jax.tree.structure(species_is_mobile)
+        cls.n_species = len(jax.tree_util.tree_leaves(species_is_mobile))
+
         return cls(
             cells=cells,
             advection=advection,
@@ -312,8 +303,8 @@ class TransportSystem:
         return jnp.stack(jax.tree.leaves(state)).T.ravel()
 
     def _unflatten_state(self, flattened_state):
-        reshaped_state = flattened_state.reshape(self.cells.n_cells, -1)
-        return type(self.species_is_mobile)(*[reshaped_state[:, i] for i in range(reshaped_state.shape[1])])
+        reshaped_state = flattened_state.reshape(self.cells.n_cells, self.n_species).T
+        return self.state_treedef.unflatten(reshaped_state)
 
     def make_linear_solver(self):
         """
