@@ -46,7 +46,7 @@ def extract_band(
     Lineax's tridiagonal path: colour column j by j % (l + u + 1). Within any row only l + u + 1
     consecutive columns are nonzero, so no two of them collide, and A[i, j] == compressed[j % p, i].
 
-    The results is stored in diagonal-ordered form, that is, the main diagonal is
+    The result is stored in diagonal-ordered form, that is, the main diagonal is placed
     in the center row, with the upper diagonals above and the lower diagonals below
     (for an example, see the SciPy documentation for `scipy.linalg.solve_banded`).
 
