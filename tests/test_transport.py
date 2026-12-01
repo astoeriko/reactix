@@ -85,6 +85,38 @@ def test_system_discharge_function_from_scalar():
     result = system.discharge(time=jnp.array(5.0))
     assert result == 0.5
 
+
+def test_transport_system_linear_solver_configuration():
+    cells = Cells.equally_spaced(10.0, 4)
+    system = TransportSystem.build(
+        cells=cells,
+        advection=Advection(),
+        dispersion=Dispersion.build(
+            cells=cells,
+            dispersivity=jnp.array(0.1),
+            pore_diffusion=Species(
+                tracer=jnp.array(1e-9),
+                reactive_tracer=jnp.array(2e-9),
+            ),
+        ),
+        discharge=jnp.array(0.5),
+        porosity=jnp.full(cells.n_cells, 0.3),
+        species_is_mobile=Species(tracer=True, reactive_tracer=True),
+    )
+    linear_solver = system.make_linear_solver()
+    state = Species(
+        tracer=jnp.arange(cells.n_cells, dtype=jnp.float64),
+        reactive_tracer=jnp.arange(cells.n_cells, dtype=jnp.float64) + 10,
+    )
+
+    flattened = linear_solver.flatten(state)
+    restored = linear_solver.unflatten(flattened)
+
+    assert linear_solver.lower == 2 * system.n_species
+    assert linear_solver.upper == 2 * system.n_species
+    np.testing.assert_array_equal(restored.tracer, state.tracer)
+    np.testing.assert_array_equal(restored.reactive_tracer, state.reactive_tracer)
+
 @pytest.mark.integration
 def test_tracer():
     cells = Cells.equally_spaced(10, 200)
