@@ -1,0 +1,39 @@
+---
+title: "Solver options"
+format: html
+---
+
+# Passing solver options
+
+Reactix uses diffrax as the backend for solving the right-hand-side resulting from discretization by the method of lines.
+For convenience, you can use Reactix's function `make_solver` to generate a function that solves the ODE with default setting without having to use diffrax directly.
+
+```python
+t_points = jnp.linspace(0, 100)
+solve_rhs = make_solver(t_max=100, t_points=t_points, rtol=1e-3, atol=1e-3)
+```
+
+The default settings use an explicit solver (Tsit5) with adaptive time stepping.
+When different settings are needed, users can create a different solver object and step size controller with diffrax and pass it to the `make_solver` function.
+
+```python
+t_points = jnp.linspace(0, 100)
+solver = diffrax.Kvaerno5()
+solve_rhs = make_solver(t_max=100, t_points=t_points, solver=solver)
+```
+
+# Using an implicit solver for stiff reactive-transport problems
+
+Reactive-transport problems can often be stiff, when some reactions proceed much faster than others.
+These problems are often best solved using an implicit ODE solver. An implicit solver can be considerably faster when it makes use of the banded structure of the Jacobian matrix for the transport problem in the roo-finding step.
+
+Reactix implements and configures a banded linear solver for reactive-transport problems that can be used with diffrax. It can be created using the `make_linear_solver` method of a `TransportSystem`.
+
+```python
+t_points = jnp.linspace(0, 100)
+linear_solver = system.make_linear_solver()
+root_finder = diffrax.with_stepsize_controller_tols(diffrax.VeryChord)(linear_solver=linear_solver)
+solver = diffrax.Kvaerno5(root_finder=root_finder)
+solver = make_solver(t_max=100, t_points=t_points, rtol=1e-3, atol=1e-3, solver=solver)
+
+```
