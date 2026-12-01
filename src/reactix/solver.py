@@ -8,7 +8,7 @@ Usage with Diffrax:
     solver = diffrax.Kvaerno5(root_finder=root_finder)
     diffrax.diffeqsolve(term, solver, ..., stepsize_controller=diffrax.PIDController(...))
 
-Assumes float64 (jax.config.update("jax_enable_x64", True)) and a flat array state.
+Assumes float64 (jax.config.update("jax_enable_x64", True)).
 """
 
 import functools
