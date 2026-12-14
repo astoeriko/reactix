@@ -17,11 +17,18 @@ For a ``TransportSystem`` this holds if
   are nonlinear),
 - all reactions are first order (linear in the concentrations), with
   time-independent parameters,
+- all terms of the right-hand side that do not depend on the state, apart from
+  the boundary conditions, are constant in time (e.g. a zero-order source must
+  have a constant rate),
 - the discharge is constant in time, and
 - the ``is_active`` function of every boundary condition is constant in time.
 
-Time-dependent inflow concentrations (``FixedConcentrationBoundary`` with a
-callable ``fixed_concentration``) are allowed.
+Only the boundary conditions (or, for a ``MixedSystem``, the inflow) may
+contribute time-dependent forcing, e.g. a ``FixedConcentrationBoundary`` with a
+callable ``fixed_concentration``. All other state-independent terms are evaluated
+once at the first output time and treated as constant. This is a limitation of the
+implementation, not of the method: such terms cannot be separated from the
+right-hand side into a few columns of ``B`` in general.
 
 Method
 ------
@@ -32,12 +39,13 @@ With output step ``dt``, ``n`` states and ``m`` forcings, build the augmented
          [0,    0,    I],
          [0,    0,    0]]
 
-and take ``E = expm(M)``. Then ``Phi = E[:n, :n]``, ``G1 = E[:n, n:n+m]`` and
-``G2 = E[:n, n+m:]``, and the solution advances as
+and take ``E = expm(M)``. For the augmented state
+``z_k = [u_k, g_k, g_{k+1} - g_k]``, the solution advances as
 
-    u_{k+1} = Phi u_k + G1 g_k + G2 (g_{k+1} - g_k),
+    u_{k+1} = (E z_k)[:n],
 
-which is exact if ``g`` is linear between output times.
+which is exact if ``g`` is linear between output times. Holding ``g`` constant
+over each step amounts to setting the last block of ``z_k`` to zero.
 """
 
 from __future__ import annotations
@@ -114,57 +122,83 @@ def _flatten(tree) -> jax.Array:
     return ravel_pytree(tree)[0]
 
 
-def _inflow_terms(system, zero_state: AbstractSpecies):
+def _forcing_terms(system, zero_state: AbstractSpecies, time):
     """
-    Split the state-independent part of the right-hand side into its sources.
+    Compute the forcing matrix ``B`` and the forcing function ``g(t)`` of a system.
 
-    Returns a function ``rhs_without_inflow(time, state)``, the columns of ``B``
-    for the inflow terms, and a function ``inflow(time)`` with their values, such
-    that at zero state
+    The state-independent part of the right-hand side is ``B g(t)``, i.e.
+    ``rhs(t, 0) = B g(t)``. ``B`` has one column per inflow term plus a last column
+    for everything else (e.g. zero-order reactions), whose forcing is always 1.
+    That last column is evaluated once at ``time``, so these remaining terms are
+    assumed to be constant in time:
 
-        rhs(t, 0) = rhs_without_inflow(t, 0) + sum_j columns[j] * inflow(t)[j].
+    - ``TransportSystem``: one inflow term per boundary condition. Its column is a
+      unit vector at the boundary cell of the selected species, and its forcing is
+      the rate contribution of the condition at zero boundary concentration (e.g.
+      the inflow of a fixed-concentration boundary).
+    - ``MixedSystem``: one inflow term per state entry, with the inflow rate
+      Q / V * c_in as forcing; these columns form the identity matrix.
+    - Other systems: only the constant column, ``rhs(time, 0)``.
 
-    - ``TransportSystem``: one term per boundary condition. Its value is the rate
-      contribution of the condition at zero boundary concentration (e.g. the
-      inflow of a fixed-concentration boundary), and its column is a unit vector
-      at the boundary cell of the selected species.
-    - ``MixedSystem``: one term per state entry, the inflow rate Q / V * c_in;
-      the columns form the identity matrix.
+    Parameters
+    ----------
+    system : TransportSystem or MixedSystem
+        The system.
+    zero_state : AbstractSpecies
+        State with all concentrations zero.
+    time : jax.Array
+        Time at which the constant column is evaluated.
+
+    Returns
+    -------
+    forcing_matrix : jax.Array
+        The matrix ``B``, shape (n, m).
+    forcing : Callable[[jax.Array], jax.Array]
+        The function ``g(t)``, returning shape (m,).
     """
+    flat_zeros = _flatten(zero_state)
+    dtype = flat_zeros.dtype
+
     if isinstance(system, TransportSystem):
         bcs = system.bcs
-        columns = [_flatten(bc.add_at_boundary(zero_state, 1.0)) for bc in bcs]
+        inflow_columns = [_flatten(bc.add_at_boundary(zero_state, 1.0)) for bc in bcs]
+        constant_column = _flatten(system._rhs_without_bcs(time, zero_state))
 
-        def inflow(time):
-            return [bc.rate_at_zero_concentration(time, system) for bc in bcs]
+        def inflow(t):
+            return [bc.rate_at_zero_concentration(t, system) for bc in bcs]
 
-        return system._rhs_without_bcs, columns, inflow
+    elif isinstance(system, MixedSystem):
+        inflow_columns = list(jnp.eye(flat_zeros.size, dtype=dtype))
+        constant_column = _flatten(system._rhs_without_inflow(time, zero_state))
 
-    if isinstance(system, MixedSystem):
-        flat_zeros = _flatten(zero_state)
-        columns = list(jnp.eye(flat_zeros.size, dtype=flat_zeros.dtype))
+        def inflow(t):
+            return list(_flatten(system._inflow_rate(t, zero_state)))
 
-        def inflow(time):
-            return list(_flatten(system._inflow_rate(time, zero_state)))
+    else:
+        inflow_columns = []
+        constant_column = _flatten(system._rhs(time, zero_state))
 
-        return system._rhs_without_inflow, columns, inflow
+        def inflow(t):
+            return []
 
-    # Unknown system type: treat the whole state-independent part as constant.
-    return system._rhs, [], lambda time: []
+    forcing_matrix = jnp.stack([*inflow_columns, constant_column], axis=1).astype(dtype)
+
+    def forcing(t):
+        values = [*inflow(t), 1.0]
+        return jnp.stack([jnp.asarray(v, dtype=dtype).reshape(()) for v in values])
+
+    return forcing_matrix, forcing
 
 
-def affine_model(system, y0: AbstractSpecies, time=0.0) -> AffineModel:
+def affine_model(
+    system, y0: AbstractSpecies, time: float | jax.Array = 0.0
+) -> AffineModel:
     """
     Extract the affine representation ``du/dt = A u + B g(t)`` of a system.
 
-    - ``A`` is the Jacobian of the full right-hand side (boundary conditions
-      included) with respect to the state.
-    - The first columns of ``B`` belong to the inflow terms: the boundary
-      conditions of a ``TransportSystem`` or the inflow of a ``MixedSystem``.
-      The matching entries of ``g(t)`` are the rates these terms contribute at
-      zero state.
-    - The last column of ``B`` is the right-hand side without inflow terms at zero
-      state (e.g. zero-order reactions), with a constant forcing of 1.
+    ``A`` is the Jacobian of the full right-hand side (boundary conditions
+    included) with respect to the state. ``B`` and ``g(t)`` describe the
+    state-independent part, see ``_forcing_terms``.
 
     The result is only meaningful if the model is affine in the state and ``A`` and
     ``B`` do not depend on time; ``make_expm_solver`` checks this at runtime.
@@ -186,18 +220,10 @@ def affine_model(system, y0: AbstractSpecies, time=0.0) -> AffineModel:
     flat_y0, unravel = ravel_pytree(y0)
     dtype = jnp.result_type(flat_y0.dtype, float)
     zeros = jnp.zeros(flat_y0.shape, dtype=dtype)
-    zero_state = unravel(zeros)
     time = jnp.asarray(time, dtype=dtype)
 
     state_matrix = jax.jacfwd(lambda u: _flatten(system._rhs(time, unravel(u))))(zeros)
-
-    rhs_without_inflow, columns, inflow = _inflow_terms(system, zero_state)
-    constant_term = _flatten(rhs_without_inflow(time, zero_state))
-    forcing_matrix = jnp.stack([*columns, constant_term], axis=1).astype(dtype)
-
-    def forcing(t):
-        values = [*inflow(t), jnp.ones((), dtype=dtype)]
-        return jnp.stack([jnp.asarray(v, dtype=dtype).reshape(()) for v in values])
+    forcing_matrix, forcing = _forcing_terms(system, unravel(zeros), time)
 
     return AffineModel(
         state_matrix=state_matrix,
@@ -233,32 +259,23 @@ def _check_affine(system, model: AffineModel, t_points, rtol):
     return jnp.max(errors) > rtol * jnp.max(scales)
 
 
-def _propagators(model: AffineModel, dt, interpolation):
-    """Compute ``Phi``, ``G1`` and ``G2`` for one output step via the Van Loan matrix."""
+def _step_matrix(model: AffineModel, dt) -> jax.Array:
+    """
+    Return the first ``n`` rows of ``expm(M)`` for the Van Loan matrix ``M``.
+
+    For the augmented state ``z_k = [u_k, g_k, g_{k+1} - g_k]``, the state at the
+    next output time is ``u_{k+1} = step_matrix @ z_k``.
+    """
     state_matrix = model.state_matrix
     forcing_matrix = model.forcing_matrix
     n, m = forcing_matrix.shape
     dtype = state_matrix.dtype
 
-    if interpolation == "linear":
-        size = n + 2 * m
-        augmented = jnp.zeros((size, size), dtype=dtype)
-        augmented = augmented.at[:n, :n].set(state_matrix * dt)
-        augmented = augmented.at[:n, n : n + m].set(forcing_matrix * dt)
-        augmented = augmented.at[n : n + m, n + m :].set(jnp.eye(m, dtype=dtype))
-        exponential = jax.scipy.linalg.expm(augmented)
-        return (
-            exponential[:n, :n],
-            exponential[:n, n : n + m],
-            exponential[:n, n + m :],
-        )
-
-    size = n + m
-    augmented = jnp.zeros((size, size), dtype=dtype)
+    augmented = jnp.zeros((n + 2 * m, n + 2 * m), dtype=dtype)
     augmented = augmented.at[:n, :n].set(state_matrix * dt)
-    augmented = augmented.at[:n, n:].set(forcing_matrix * dt)
-    exponential = jax.scipy.linalg.expm(augmented)
-    return exponential[:n, :n], exponential[:n, n:], None
+    augmented = augmented.at[:n, n : n + m].set(forcing_matrix * dt)
+    augmented = augmented.at[n : n + m, n + m :].set(jnp.eye(m, dtype=dtype))
+    return jax.scipy.linalg.expm(augmented)[:n]
 
 
 def make_expm_solver(
@@ -280,8 +297,14 @@ def make_expm_solver(
 
     The model must be linear with a time-independent state matrix: upwind
     advection (``limiter_type="upwind"``), first-order reactions, constant
-    discharge and constant ``is_active`` for all boundary conditions. Inflow
-    concentrations of ``FixedConcentrationBoundary`` may vary in time.
+    discharge and constant ``is_active`` for all boundary conditions.
+
+    Only the boundary conditions (or, for a ``MixedSystem``, the inflow) may add
+    time-dependent forcing, e.g. a time-dependent inflow concentration of a
+    ``FixedConcentrationBoundary``. All other terms that do not depend on the
+    state, such as zero-order sources from reactions, must be constant in time:
+    they are evaluated once at ``t_points[0]``. With ``check=True``, a violation
+    is detected if it shows at one of the output times.
 
     The matrix exponential is dense, so the cost grows with the cube of the number
     of states (number of cells times number of species). The solver is practical
@@ -365,28 +388,34 @@ def make_expm_solver(
                     not_affine,
                     "The model is not linear with a time-independent state "
                     "matrix, so it cannot be solved with make_expm_solver. Check "
-                    "for nonlinear reactions, a time-dependent discharge, or "
-                    "boundary conditions whose is_active changes in time.",
+                    "for nonlinear reactions, time-dependent reaction parameters "
+                    "or source terms, a time-dependent discharge, or boundary "
+                    "conditions whose is_active changes in time.",
                 ),
             )
 
-        phi, gamma1, gamma2 = _propagators(model, dt, interpolation)
+        step_matrix = _step_matrix(model, dt)
 
+        # Forcing at the start of each step and its change over the step. With
+        # "constant" interpolation the change is zero, i.e. g is held constant.
         forcing = jax.vmap(model.forcing)(ts)  # (n_times, m)
-        precision = jax.lax.Precision.HIGHEST
-        increments = jnp.matmul(forcing[:-1], gamma1.T, precision=precision)
-        if gamma2 is not None:
-            increments = increments + jnp.matmul(
-                forcing[1:] - forcing[:-1], gamma2.T, precision=precision
+        start = forcing[:-1]
+        if interpolation == "linear":
+            change = forcing[1:] - forcing[:-1]
+        else:
+            change = jnp.zeros_like(start)
+        step_forcing = jnp.concatenate([start, change], axis=1)  # (n_steps, 2 m)
+
+        u0 = _flatten(y0).astype(step_matrix.dtype)
+
+        def step(state, forcing):
+            augmented_state = jnp.concatenate([state, forcing])
+            new_state = jnp.matmul(
+                step_matrix, augmented_state, precision=jax.lax.Precision.HIGHEST
             )
-
-        u0 = ravel_pytree(y0)[0].astype(phi.dtype)
-
-        def step(state, increment):
-            new_state = jnp.matmul(phi, state, precision=precision) + increment
             return new_state, new_state
 
-        _, states = jax.lax.scan(step, u0, increments)
+        _, states = jax.lax.scan(step, u0, step_forcing)
         states = jnp.concatenate([u0[None], states])
         return ExpmSolution(ts=ts, ys=jax.vmap(model.unravel)(states))
 
