@@ -1,0 +1,37 @@
+- For linear models, the discretized ODE system can also be solved analytically with a matrix exponential. This may give faster run times for stiff models, and the soluton does not depend on tolerances.
+
+- Conditions that need to be fulfilled in order to use this:
+
+  - All reaction terms must be linear
+  - Transport and reaction parameters must not depend on time
+  - No slope limiters can be used for discretization of the advetion term (the "upwind" scheme works)
+  - The method only works until a couple of thousand total states ($n = \text{number of cells} \dot \text{number of species}$).
+
+- The discretized ADR equation can be written as
+  $$\frac{du}{dt} = A u + B g(t)$$
+
+  where $u$ is the state vector (size $n\times 1$), stacking concentrations of different species in the different cells, and $A$ ($n\times n$) is the Jacobian of the right-hand side of the ODE system (accounting for transport and reaction terms). $B g(t)$ contains forcing terms, from boundary conditions or state-independent source-sink terms. $B$ is an $n \times m$ matrix an $g(t)$ is an $m \times 1$ vector, where $m$ is the number of forcing terms.
+
+- The matrix exponential would give the solution to the unforced (homogeneous) ODE system: $u(t+ \Delta t) = a^{A\Delta t} u(t)$.
+
+- To be able to integrate the forced system, we must apply simplifying assumptions about the time dependence in $g(t)$. We can either consider a piece-wise constant function, or a function that interpolates linearly between value $g_k$:
+  $$g(t) = g_k + r(t - t_k)$$
+  where $r = \frac{(g_{k+1} - g_k)}{\Delta t}$ is the slope of the linear interpolation.
+
+- To solve the forced, inhomogeneous ODE system, we apply Van Loan's trick: We convert the inhomogeneous system into a homogeneous one by augmenting it with additional state. Defining the augmented state vector as $ z =\begin{pmatrix}
+    u\\
+    g\\
+    r
+    \end{pmatrix}$, the system becomes:
+  $$\frac{dz}{dt}
+    = 
+    \underbrace{\begin{pmatrix}
+    A & B & 0\\
+    0 & 0 & 1\\
+    0 & 0 & 0
+    \end{pmatrix}}_{N} z
+  $$
+
+- The solution to this homogeneous system is then given by the matrix exponential: $$z(t_{k+1}) = e^{M} z(t_k)$$
+
+where $M = N \Delta t$. The first $n$ entries of $z(t_{k+1})$ give $u(t_{k+1})$. - The matrix exponential can efficiently computed using the implementation in JAX, which uses te scaling-and-squaring approximation method.
