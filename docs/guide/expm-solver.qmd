@@ -1,37 +1,64 @@
-- For linear models, the discretized ODE system can also be solved analytically with a matrix exponential. This may give faster run times for stiff models, and the soluton does not depend on tolerances.
+---
+title: "Matrix-exponential solver for linear models"
+format: html
+---
 
-- Conditions that need to be fulfilled in order to use this:
+For linear models, the discretized ODE system can also be solved analytically with a matrix exponential instead of a numerical ODE solver.
+The solution is then exact up to round-off errors and does not depend on solver tolerances.
+Moreover, its run time hardly depends on how stiff the model is, which can make it considerably faster than an adaptive solver for stiff models.
 
-  - All reaction terms must be linear
-  - Transport and reaction parameters must not depend on time
-  - No slope limiters can be used for discretization of the advetion term (the "upwind" scheme works)
-  - The method only works until a couple of thousand total states ($n = \text{number of cells} \dot \text{number of species}$).
+A few conditions must be fulfilled to use this method:
 
-- The discretized ADR equation can be written as
-  $$\frac{du}{dt} = A u + B g(t)$$
+- All reaction terms must be linear in the concentrations, and the transport and reaction parameters must not depend on time; in particular, the discharge must be constant.
+- The advection term must be discretized without a slope limiter, i.e. with the `"upwind"` scheme, because slope limiters make the system nonlinear.
+- Forcing terms may only change in time if they come from boundary conditions (or from the inflow of a `MixedSystem`); all other forcing terms, such as zero-order sources, must be constant.
+- Finally, the matrix exponential is a dense matrix whose computational cost grows with the cube of the number of states $n$ (number of cells $\cdot$ number of species). This limits the method to a few thousand states.
 
-  where $u$ is the state vector (size $n\times 1$), stacking concentrations of different species in the different cells, and $A$ ($n\times n$) is the Jacobian of the right-hand side of the ODE system (accounting for transport and reaction terms). $B g(t)$ contains forcing terms, from boundary conditions or state-independent source-sink terms. $B$ is an $n \times m$ matrix an $g(t)$ is an $m \times 1$ vector, where $m$ is the number of forcing terms.
+## Theory
 
-- The matrix exponential would give the solution to the unforced (homogeneous) ODE system: $u(t+ \Delta t) = a^{A\Delta t} u(t)$.
+The discretized advection-dispersion-reaction equation can be written as
+$$\frac{du}{dt} = A u + B g(t),$$
+where $u$ is the state vector (size $n \times 1$), which stacks the concentrations of all species in all cells, and $A$ ($n \times n$) is the Jacobian of the right-hand side of the ODE system, accounting for transport and reaction terms.
+The term $B g(t)$ contains the forcing from boundary conditions and state-independent source and sink terms.
+$B$ is an $n \times m$ matrix and $g(t)$ an $m \times 1$ vector, where $m$ is the number of forcing terms.
+Reactix assembles both automatically: $A$ is obtained from the right-hand side by automatic differentiation, and $B$ and $g(t)$ are derived from the boundary conditions.
 
-- To be able to integrate the forced system, we must apply simplifying assumptions about the time dependence in $g(t)$. We can either consider a piece-wise constant function, or a function that interpolates linearly between value $g_k$:
-  $$g(t) = g_k + r(t - t_k)$$
-  where $r = \frac{(g_{k+1} - g_k)}{\Delta t}$ is the slope of the linear interpolation.
+For the unforced (homogeneous) system, the matrix exponential directly gives the solution: $u(t + \Delta t) = e^{A \Delta t} u(t)$.
 
-- To solve the forced, inhomogeneous ODE system, we apply Van Loan's trick: We convert the inhomogeneous system into a homogeneous one by augmenting it with additional state. Defining the augmented state vector as $ z =\begin{pmatrix}
-    u\\
-    g\\
-    r
-    \end{pmatrix}$, the system becomes:
-  $$\frac{dz}{dt}
-    = 
-    \underbrace{\begin{pmatrix}
-    A & B & 0\\
-    0 & 0 & 1\\
-    0 & 0 & 0
-    \end{pmatrix}}_{N} z
-  $$
+To integrate the forced system, we need a simplifying assumption about how $g(t)$ changes in time.
+We either treat it as piecewise constant, or we interpolate linearly between the values $g_k$ at the output times $t_k$:
+$$g(t) = g_k + r (t - t_k),$$
+where $r = (g_{k+1} - g_k) / \Delta t$ is the slope of the linear interpolation (and $r = 0$ for piecewise-constant forcing).
 
-- The solution to this homogeneous system is then given by the matrix exponential: $$z(t_{k+1}) = e^{M} z(t_k)$$
+We then apply Van Loan's trick and turn the inhomogeneous system into a homogeneous one by augmenting it with additional states.
+With the augmented state vector
+$z = \begin{pmatrix} u \\ g \\ r \end{pmatrix}$, the system becomes
+$$\frac{dz}{dt} =
+  \underbrace{\begin{pmatrix}
+  A & B & 0 \\
+  0 & 0 & I \\
+  0 & 0 & 0
+  \end{pmatrix}}_{N} z,
+$$
+where $I$ is the $m \times m$ identity matrix.
+The solution of this homogeneous system over one time step is again given by a matrix exponential,
+$$z(t_{k+1}) = e^{M} z(t_k), \qquad M = N \Delta t,$$
+and the first $n$ entries of $z(t_{k+1})$ give $u(t_{k+1})$.
+Since $A$ and $B$ do not change in time, $e^{M}$ only needs to be computed once and can then be applied at every time step.
+We compute it with the implementation in JAX (`jax.scipy.linalg.expm`), which uses the scaling-and-squaring method.
 
-where $M = N \Delta t$. The first $n$ entries of $z(t_{k+1})$ give $u(t_{k+1})$. - The matrix exponential can efficiently computed using the implementation in JAX, which uses te scaling-and-squaring approximation method.
+## Usage example
+
+`make_expm_solver` can be used in place of `make_solver` and returns a solution with the same attributes `ts` and `ys`:
+
+```python
+t_points = jnp.linspace(0, 100, 201)  # must be equally spaced
+solve = rx.make_expm_solver(t_points=t_points, interpolation="constant")
+solution = solve(initial_state, system)
+```
+
+The initial state is taken to be the state at `t_points[0]`.
+Because the forcing is only evaluated at the output times, the `interpolation` argument selects how it is treated in between: `"linear"` (default) or `"constant"`.
+For a pulse injection, use `"constant"` and make sure that the start and end of the pulse coincide with output times.
+By default, the solver checks that the model fulfils the conditions above and raises an error otherwise.
+For accurate results, enable 64-bit floats with `jax.config.update("jax_enable_x64", True)`.
