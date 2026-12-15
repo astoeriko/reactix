@@ -268,6 +268,28 @@ class TransportSystem:
         AbstractSpecies
             Rate of change of species concentrations (dc/dt).
         """
+        rate = self._rhs_without_bcs(time, state)
+        return apply_bcs(self.bcs, time, self, state, rate)
+
+    def _rhs_without_bcs(self, time, state):
+        """
+        Compute the right-hand side without the boundary conditions.
+
+        Includes advection and dispersion between cells and reactions, but no
+        fluxes over the domain boundaries (the domain is closed).
+
+        Parameters
+        ----------
+        time : jax.Array
+            Current simulation time.
+        state : AbstractSpecies
+            Current species concentrations across the domain.
+
+        Returns
+        -------
+        AbstractSpecies
+            Rate of change of species concentrations (dc/dt) without boundary fluxes.
+        """
         compute_spatial_reaction_rates = jax.vmap(
             _sum_reaction_rates_per_species,
             [
@@ -290,14 +312,13 @@ class TransportSystem:
             else:
                 return reactions
 
-        rate = jax.tree.map(
+        return jax.tree.map(
             sum_rhs_terms,
             self.species_is_mobile,
             self.advection.rate(time, state, self),
             self.dispersion.rate(time, state, self),
             reaction_rates,
         )
-        return apply_bcs(self.bcs, time, self, state, rate)
 
     def _flatten_state(self, state):
         return jnp.stack(jax.tree.leaves(state)).T.ravel()
@@ -434,19 +455,61 @@ class MixedSystem:
         AbstractSpecies
             Rate of change due to inflow/outflow (dc/dt).
         """
-        if self.inflow_concentration is None or self.discharge is None or self.volume is None:
-            return jax.tree.map(
-                lambda x: jnp.zeros_like(x),
-                state,
-            )
+        return jax.tree.map(
+            lambda inflow, outflow: inflow + outflow,
+            self._inflow_rate(time, state),
+            self._outflow_rate(time, state),
+        )
 
+    @property
+    def _has_flow(self) -> bool:
+        return not (
+            self.inflow_concentration is None or self.discharge is None or self.volume is None
+        )
+
+    def _inflow_rate(self, time: jax.Array, state: AbstractSpecies) -> AbstractSpecies:
+        """Rate of change due to inflow, Q / V * c_in (does not depend on the state)."""
+        if not self._has_flow:
+            return jax.tree.map(jnp.zeros_like, state)
         discharge = self.discharge(time)
         return jax.tree.map(
-            lambda c_in, c: discharge / self.volume * (c_in - c),
+            lambda c_in, c: jnp.broadcast_to(discharge / self.volume * c_in, jnp.shape(c)),
             self.inflow_concentration,
             state,
         )
 
+    def _outflow_rate(self, time: jax.Array, state: AbstractSpecies) -> AbstractSpecies:
+        """Rate of change due to outflow, -Q / V * c."""
+        if not self._has_flow:
+            return jax.tree.map(jnp.zeros_like, state)
+        discharge = self.discharge(time)
+        return jax.tree.map(lambda c: -discharge / self.volume * c, state)
+
+    def _rhs_without_inflow(
+        self, time: jax.Array, state: AbstractSpecies
+    ) -> AbstractSpecies:
+        """
+        Compute the right-hand side without the inflow term.
+
+        Includes outflow and reactions.
+
+        Parameters
+        ----------
+        time : jax.Array
+            Current simulation time.
+        state : AbstractSpecies
+            Current species concentrations.
+
+        Returns
+        -------
+        AbstractSpecies
+            Rate of change of species concentrations (dc/dt) without inflow.
+        """
+        return jax.tree.map(
+            lambda outflow, reaction: outflow + reaction,
+            self._outflow_rate(time, state),
+            _sum_reaction_rates_per_species(time, state, self),
+        )
 
     def _rhs(self, time: jax.Array, state: AbstractSpecies) -> AbstractSpecies:
         """
@@ -466,11 +529,10 @@ class MixedSystem:
         AbstractSpecies
             Rate of change of species concentrations (dc/dt).
         """
-        inflow_outflow = self.compute_inflow_outflow(time, state)
         return jax.tree.map(
-            lambda io, r: io + r,
-            inflow_outflow,
-            _sum_reaction_rates_per_species(time, state, self),
+            lambda inflow, rest: inflow + rest,
+            self._inflow_rate(time, state),
+            self._rhs_without_inflow(time, state),
         )
 
 

@@ -484,31 +484,67 @@ class BoundaryCondition:
         tuple[AbstractSpecies, AbstractSpecies]
             Updated rate and apply_count.
         """
-        species_rate = self.species_selector(rate)
-        species_state = self.species_selector(state)
-        species_apply_count = self.species_selector(apply_count)
-
-        location = 0 if self.boundary == "left" else -1
-        flux = self.compute_flux(t, system, species_state[location])
-
-        active_val = species_rate.at[location].add(flux)
-        inactive_val = species_rate
-
-        active_apply_count = species_apply_count.at[location].add(1)
-        inactive_apply_count = species_apply_count
+        boundary_cell_state = self.species_selector(state)[self._location]
+        flux = self.compute_flux(t, system, boundary_cell_state)
 
         is_active = self.is_active(t, system)
-        new_val = jax.lax.select(is_active, active_val, inactive_val)
-        new_apply_count = jax.lax.select(
-            is_active, active_apply_count, inactive_apply_count
-        )
-
-        new_rate = eqx.tree_at(self.species_selector, rate, new_val)
-        new_apply_count = eqx.tree_at(
-            self.species_selector, apply_count, new_apply_count
-        )
+        new_rate = self.add_at_boundary(rate, jnp.where(is_active, flux, 0.0))
+        new_apply_count = self.add_at_boundary(apply_count, jnp.where(is_active, 1, 0))
 
         return new_rate, new_apply_count
+
+    @property
+    def _location(self) -> int:
+        """Index of the boundary cell."""
+        return 0 if self.boundary == "left" else -1
+
+    def add_at_boundary(self, tree: AbstractSpecies, value) -> AbstractSpecies:
+        """
+        Add a value to the boundary cell of the species this condition applies to.
+
+        Parameters
+        ----------
+        tree : AbstractSpecies
+            Species container with one value per cell, e.g. a rate or a state.
+        value : jax.Array
+            Scalar to add.
+
+        Returns
+        -------
+        AbstractSpecies
+            Copy of ``tree`` with ``value`` added at the boundary cell of the
+            selected species.
+        """
+        selected = self.species_selector(tree)
+        return eqx.tree_at(
+            self.species_selector, tree, selected.at[self._location].add(value)
+        )
+
+    def rate_at_zero_concentration(self, t, system) -> jax.Array:
+        """
+        Rate contribution of this condition if the boundary cell concentration is zero.
+
+        This is the part of the boundary flux that does not depend on the state,
+        e.g. the inflow of a fixed-concentration boundary or a prescribed flux.
+        The part that depends on the state is linear in it for the boundary
+        conditions in reactix, so the complete contribution is this value plus a
+        term proportional to the boundary cell concentration.
+
+        Parameters
+        ----------
+        t : jax.Array
+            Current time.
+        system : TransportSystem
+            The transport system.
+
+        Returns
+        -------
+        jax.Array
+            Rate contribution (dc/dt) in the boundary cell; zero if the condition
+            is not active.
+        """
+        flux = self.compute_flux(t, system, jnp.zeros(()))
+        return jnp.where(self.is_active(t, system), flux, 0.0)
 
     def compute_flux(self, t, system, state):
         """
