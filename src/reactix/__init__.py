@@ -23,6 +23,7 @@ from reactix.systems import (
     make_solver,
     user_system_parameters,
 )
+from reactix.expm import ExpmSolution, make_expm_solver
 from reactix.species import declare_species
 from reactix.reactions import (
     SpatiallyConst,
@@ -41,6 +42,8 @@ __all__ = [
     "Dispersion",
     "FixedConcentrationBoundary",
     "make_solver",
+    "make_expm_solver",
+    "ExpmSolution",
     "user_system_parameters",
     "declare_species",
     "SpatiallyConst",
