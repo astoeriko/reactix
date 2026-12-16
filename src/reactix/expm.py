@@ -180,7 +180,6 @@ def _forcing_terms(system, zero_state: AbstractSpecies, time):
       the inflow of a fixed-concentration boundary).
     - ``MixedSystem``: one inflow term per state entry, with the inflow rate
       Q / V * c_in as forcing; these columns form the identity matrix.
-    - Other systems: only the constant column, ``rhs(time, 0)``.
 
     Parameters
     ----------
@@ -197,6 +196,11 @@ def _forcing_terms(system, zero_state: AbstractSpecies, time):
         The matrix ``B``, shape (n, m).
     forcing : Callable[[jax.Array], jax.Array]
         The function ``g(t)``, returning shape (m,).
+
+    Raises
+    ------
+    TypeError
+        If the system is neither a ``TransportSystem`` nor a ``MixedSystem``.
     """
     flat_zeros = _flatten(zero_state)
     dtype = flat_zeros.dtype
@@ -217,11 +221,11 @@ def _forcing_terms(system, zero_state: AbstractSpecies, time):
             return list(_flatten(system._inflow_rate(t, zero_state)))
 
     else:
-        inflow_columns = []
-        constant_column = _flatten(system._rhs(time, zero_state))
-
-        def inflow(t):
-            return []
+        raise TypeError(
+            "The matrix-exponential solver supports TransportSystem and "
+            f"MixedSystem, but got {type(system).__name__}. To support another "
+            "system type, define its inflow terms in _forcing_terms."
+        )
 
     forcing_matrix = jnp.stack([*inflow_columns, constant_column], axis=1).astype(dtype)
 

@@ -375,6 +375,23 @@ def test_nonlinear_limiter_raises():
         solve(_zero_state(system), system)
 
 
+def test_unsupported_system_type_raises():
+    """Unknown system types are rejected even if their right-hand side is linear."""
+
+    class OtherSystem:
+        def _rhs(self, time, state):
+            return jax.tree.map(lambda x: -x, state)
+
+    system = OtherSystem()
+    y0 = TracerSpecies(tracer=jnp.ones(3))
+    with pytest.raises(TypeError, match="OtherSystem"):
+        affine_model(system, y0)
+
+    solve = make_expm_solver(t_points=jnp.linspace(0.0, 1.0, 11), check=False)
+    with pytest.raises(TypeError, match="OtherSystem"):
+        solve(y0, system)
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(
     "kwargs",
