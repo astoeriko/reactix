@@ -106,6 +106,48 @@ class AffineModel:
     forcing: Any
     unravel: Any
 
+    def augmented_matrix(self, dt) -> jax.Array:
+        """
+        Return the Van Loan matrix ``M`` for a time step ``dt``.
+
+        Parameters
+        ----------
+        dt : float
+            The time step.
+
+        Returns
+        -------
+        jax.Array
+            The matrix ``M``, shape (n + 2 m, n + 2 m).
+        """
+        n, m = self.forcing_matrix.shape
+        dtype = self.state_matrix.dtype
+
+        augmented = jnp.zeros((n + 2 * m, n + 2 * m), dtype=dtype)
+        augmented = augmented.at[:n, :n].set(self.state_matrix * dt)
+        augmented = augmented.at[:n, n : n + m].set(self.forcing_matrix * dt)
+        return augmented.at[n : n + m, n + m :].set(jnp.eye(m, dtype=dtype))
+
+    def step_matrix(self, dt) -> jax.Array:
+        """
+        Return the first ``n`` rows of ``expm(M)`` for the Van Loan matrix ``M``.
+
+        For the augmented state ``z_k = [u_k, g_k, g_{k+1} - g_k]``, the state at
+        the next output time is ``u_{k+1} = step_matrix @ z_k``.
+
+        Parameters
+        ----------
+        dt : float
+            The time step.
+
+        Returns
+        -------
+        jax.Array
+            The step matrix, shape (n, n + 2 m).
+        """
+        n = self.state_matrix.shape[0]
+        return jax.scipy.linalg.expm(self.augmented_matrix(dt))[:n]
+
 
 def _check_supported(system) -> None:
     """Raise if the system uses a feature that is nonlinear by construction."""
@@ -259,25 +301,6 @@ def _check_affine(system, model: AffineModel, t_points, rtol):
     return jnp.max(errors) > rtol * jnp.max(scales)
 
 
-def _step_matrix(model: AffineModel, dt) -> jax.Array:
-    """
-    Return the first ``n`` rows of ``expm(M)`` for the Van Loan matrix ``M``.
-
-    For the augmented state ``z_k = [u_k, g_k, g_{k+1} - g_k]``, the state at the
-    next output time is ``u_{k+1} = step_matrix @ z_k``.
-    """
-    state_matrix = model.state_matrix
-    forcing_matrix = model.forcing_matrix
-    n, m = forcing_matrix.shape
-    dtype = state_matrix.dtype
-
-    augmented = jnp.zeros((n + 2 * m, n + 2 * m), dtype=dtype)
-    augmented = augmented.at[:n, :n].set(state_matrix * dt)
-    augmented = augmented.at[:n, n : n + m].set(forcing_matrix * dt)
-    augmented = augmented.at[n : n + m, n + m :].set(jnp.eye(m, dtype=dtype))
-    return jax.scipy.linalg.expm(augmented)[:n]
-
-
 def make_expm_solver(
     *,
     t_points,
@@ -394,7 +417,7 @@ def make_expm_solver(
                 ),
             )
 
-        step_matrix = _step_matrix(model, dt)
+        step_matrix = model.step_matrix(dt)
 
         # Forcing at the start of each step and its change over the step. With
         # "constant" interpolation the change is zero, i.e. g is held constant.
