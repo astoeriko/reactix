@@ -27,23 +27,30 @@ For the unforced (homogeneous) system, the matrix exponential directly gives the
 
 To integrate the forced system, we need a simplifying assumption about how $\mathbf{g}(t)$ changes in time.
 We either treat it as piecewise constant, or we interpolate linearly between the values $\mathbf{g}_k$ at the output times $t_k$:
-$$\mathbf{g}(t) = \mathbf{g}_k + \mathbf{r} \, (t - t_k),$$
-where $\mathbf{r} = (\mathbf{g}_{k+1} - \mathbf{g}_k) / \Delta t$ is the slope of the linear interpolation (and $\mathbf{r} = \mathbf{0}$ for piecewise-constant forcing).
+$$\mathbf{g}(t) = \mathbf{g}_k + \frac{t - t_k}{\Delta t} \, \Delta\mathbf{g}_k,$$
+where $\Delta\mathbf{g}_k = \mathbf{g}_{k+1} - \mathbf{g}_k$ is the change in forcing over the time step (and $\Delta\mathbf{g}_k = \mathbf{0}$ for piecewise-constant forcing).
 
 We then apply Van Loan's trick and turn the inhomogeneous system into a homogeneous one by augmenting it with additional states.
 With the augmented state vector
-$\mathbf{z} = \begin{pmatrix} \mathbf{u} \\ \mathbf{g} \\ \mathbf{r} \end{pmatrix}$, the system becomes
+$\mathbf{z} = \begin{pmatrix} \mathbf{u} \\ \mathbf{g} \\ \Delta\mathbf{g}_k \end{pmatrix}$, the system becomes
 $$\frac{\mathop{}\!d\mathbf{z}}{\mathop{}\!dt} =
   \underbrace{\begin{pmatrix}
   \mathbf{A} & \mathbf{B} & \mathbf{0} \\
-  \mathbf{0} & \mathbf{0} & \mathbf{I} \\
+  \mathbf{0} & \mathbf{0} & \frac{1}{\Delta t} \, \mathbf{I} \\
   \mathbf{0} & \mathbf{0} & \mathbf{0}
   \end{pmatrix}}_{\mathbf{N}} \, \mathbf{z},
 $$
 where $\mathbf{I}$ is the $m \times m$ identity matrix.
 The solution of this homogeneous system over one time step is again given by a matrix exponential,
-$$\mathbf{z}(t_{k+1}) = e^{\mathbf{M}} \, \mathbf{z}(t_k), \qquad \mathbf{M} = \mathbf{N} \, \Delta t,$$
+$$\mathbf{z}(t_{k+1}) = e^{\mathbf{M}} \, \mathbf{z}(t_k), \qquad
+\mathbf{M} = \mathbf{N} \, \Delta t =
+\begin{pmatrix}
+\mathbf{A} \Delta t & \mathbf{B} \Delta t & \mathbf{0} \\
+\mathbf{0} & \mathbf{0} & \mathbf{I} \\
+\mathbf{0} & \mathbf{0} & \mathbf{0}
+\end{pmatrix},$$
 and the first $n$ entries of $\mathbf{z}(t_{k+1})$ give $\mathbf{u}(t_{k+1})$.
+For the next step, the last block of $\mathbf{z}$ is replaced by the new difference $\Delta\mathbf{g}_{k+1}$.
 Since $\mathbf{A}$ and $\mathbf{B}$ do not change in time, $e^{\mathbf{M}}$ only needs to be computed once and can then be applied at every time step.
 We compute it with the implementation in JAX (`jax.scipy.linalg.expm`), which uses the scaling-and-squaring method.
 
