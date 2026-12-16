@@ -26,7 +26,6 @@ from reactix import (
     user_system_parameters,
 )
 from reactix.expm import affine_model
-from reactix.transport import BoundaryCondition
 
 Species = declare_species(["tracer", "mobile_pathogen", "attached_pathogen"])
 TracerSpecies = declare_species(["tracer"])
