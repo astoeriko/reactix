@@ -23,7 +23,7 @@ The term $B g(t)$ contains the forcing from boundary conditions and state-indepe
 $B$ is an $n \times m$ matrix and $g(t)$ an $m \times 1$ vector, where $m$ is the number of forcing terms.
 Reactix assembles both automatically: $A$ is obtained from the right-hand side by automatic differentiation, and $B$ and $g(t)$ are derived from the boundary conditions.
 
-For the unforced (homogeneous) system, the matrix exponential directly gives the solution: $u(t + \Delta t) = e^{A \Delta t} u(t)$.
+For the unforced (homogeneous) system, the matrix exponential directly gives the solution: $u(t + \Delta t) = \underbrace{e^{A \Delta t}}_{\Phi} u(t)$.
 
 To integrate the forced system, we need a simplifying assumption about how $g(t)$ changes in time.
 We either treat it as piecewise constant, or we interpolate linearly between the values $g_k$ at the output times $t_k$:
@@ -46,6 +46,80 @@ $$z(t_{k+1}) = e^{M} z(t_k), \qquad M = N \Delta t,$$
 and the first $n$ entries of $z(t_{k+1})$ give $u(t_{k+1})$.
 Since $A$ and $B$ do not change in time, $e^{M}$ only needs to be computed once and can then be applied at every time step.
 We compute it with the implementation in JAX (`jax.scipy.linalg.expm`), which uses the scaling-and-squaring method.
+
+::: {.callout-note collapse="true"}
+### Using an integrating factor instead of Van Loan's trick
+
+We can also integrate the inhomogeneous ODE system by hand using an integrating factor instead of van Loan's trick.
+
+Multiplying the ODE with $e^{-A t}$, we obtain:
+
+$$\underbrace{e^{-A t} \frac{du}{dt} - e^{-A t} A u}_{\frac{d}{dt}\left(e^{-A t} u\right)} = e^{-A t} B g(t)$$
+
+Integration from $t_k$ to $t_{k+1} = t_k + \Delta t$  and solving for $u(t_{k+1})$ yields:
+
+$$u(t_{k+1}) = \underbrace{e^{A\Delta t}}_{\Phi} u(t_k) + \int_0^{\Delta t} e^{A(\Delta t-\tau)} B g(\tau + t_k) d\tau$$
+
+Inserting $g(\tau + t_k) = g_k + \tau \frac{g_{k+1} - g_k}{\Delta t}$, the integral splits into two parts:
+
+$$\int_0^{\Delta t} e^{A(\Delta t-\tau)} B g(\tau + t_k) d\tau = \int_0^{\Delta t} e^{A(\Delta t-\tau)} B g_k d\tau + \int_0^{\Delta t} e^{A(\Delta t-\tau)} B \tau \frac{g_{k+1} - g_k}{\Delta t} d\tau$$
+
+Moving constant terms out of the integral and substituting $\sigma = \Delta t - \tau$ gives:
+
+$$
+\int_0^{\Delta t} e^{A(\Delta t-\tau)} B g_k d\tau
++ \int_0^{\Delta t} e^{A(\Delta t-\tau)} B \tau \frac{g_{k+1} - g_k}{\Delta t} d\tau
+= \int_0^{\Delta t} e^{A\sigma} d\sigma B g_k
++ \int_0^{\Delta t} e^{A\sigma} (\Delta t - \sigma) d\sigma B \frac{g_{k+1} - g_k}{\Delta t}
+$$
+
+Replacing the exponential terms with their series expression ($e^{A\sigma} = \sum_{k=0}^\infty \frac{1}{k!} (A\sigma)^k$), and integrating term by term yields:
+
+$$
+\begin{gathered}
+\int_0^{\Delta t} e^{A\sigma} d\sigma B g_k
++ \int_0^{\Delta t} e^{A\sigma} (\Delta t - \sigma) d\sigma B \frac{g_{k+1} - g_k}{\Delta t}\\
+= \sum_{k=0}^\infty \frac{1}{k!}A^k \int_0^{\Delta t}\sigma^k d\sigma B g_k
++ \sum_{k=0}^\infty \frac{1}{k!}A^k \int_0^{\Delta t}\sigma^k (\Delta t - \sigma) d\sigma B \frac{g_{k+1} - g_k}{\Delta t}\\
+= \sum_{k=0}^\infty \frac{1}{(k+1)!}A^k {\Delta t}^{k+1} B g_k
++ \sum_{k=0}^\infty \frac{1}{(k+2)!}A^k {\Delta t}^{k+2} B \frac{g_{k+1} - g_k}{\Delta t}\\
+= \underbrace{\Delta t \varphi_1(A \Delta t) B}_{\Gamma_1} g_k
++ \underbrace{\Delta t \varphi_2(A \Delta t) B}_{\Gamma_2} (g_{k+1} - g_k)
+\end{gathered}
+$$
+
+where $\varphi_1(X) = \sum_{k=0}^\infty \frac{1}{(k+1)!} X^k$ and $\varphi_2(X) = \sum_{k=0}^\infty \frac{1}{(k+2)!} X^k$.
+
+Together, the full update for $u$ is.
+
+$$u_{k+1} = \Phi u_k + \Gamma_1 g_k + \Gamma_2 (g_{k+1} - g_k)$$
+
+This can be simplified to a piecewise constant forcing term by dropping the $\Gamma_2$ term.
+
+Even though the term $\Gamma_1$ and $\Gamma_2$ cannot be computed directly, this result is useful because it helps to understand the structure of $e^M$.
+
+Since
+
+$$M^j =
+\begin{pmatrix}
+(A\Delta t)^j & (A\Delta t)^{j-1}B\Delta t & (A\Delta t)^{j-2}B\Delta t\\
+0 & 0 & 0\\
+0 & 0 & 0
+\end{pmatrix}
+\qquad \text{for } j\geq 2,
+$$
+
+the matrix exponential of $M$ is:
+
+$$e^M = \sum_{k=0}^\infty \frac{1}{k!}M^k =
+I + M + \sum_{k=2}^\infty \frac{1}{k!}M^k=
+\begin{pmatrix}
+\Phi & \Gamma_1 & \Gamma_2\\
+0 & 1 & 1\\
+0 & 0 & 1
+\end{pmatrix}
+$$
+:::
 
 ## Usage example
 
