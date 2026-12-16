@@ -20,6 +20,8 @@ Reactive transport and system containers, and solver helpers.
 | [TransportSystem](TransportSystem.qmd#reactix.TransportSystem) | Represents a 1D reactive transport system. |
 | [MixedSystem](MixedSystem.qmd#reactix.MixedSystem) | Represents a mixed (batch) reactor system without spatial transport. |
 | [make_solver](make_solver.qmd#reactix.make_solver) | Create a JIT-compiled solver function for reactix simulations. |
+| [make_expm_solver](make_expm_solver.qmd#reactix.make_expm_solver) | Create a JIT-compiled matrix-exponential solver for linear reactix models. |
+| [ExpmSolution](ExpmSolution.qmd#reactix.ExpmSolution) | Solution returned by the matrix-exponential solver. |
 | [user_system_parameters](user_system_parameters.qmd#reactix.user_system_parameters) | Decorate system parameter classes with spatial awareness. |
 
 ## Species

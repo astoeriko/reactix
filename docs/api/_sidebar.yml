@@ -12,6 +12,8 @@ website:
       - api/TransportSystem.qmd
       - api/MixedSystem.qmd
       - api/make_solver.qmd
+      - api/make_expm_solver.qmd
+      - api/ExpmSolution.qmd
       - api/user_system_parameters.qmd
       section: Systems
     - contents:

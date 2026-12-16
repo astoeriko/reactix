@@ -1,0 +1,18 @@
+# ExpmSolution { #reactix.ExpmSolution }
+
+```python
+ExpmSolution()
+```
+
+Solution returned by the matrix-exponential solver.
+
+Mirrors the ``ts`` and ``ys`` attributes of a ``diffrax.Solution``, so code
+that post-processes solutions of ``make_solver`` also works with
+``make_expm_solver``.
+
+## Parameters {.doc-section .doc-section-parameters}
+
+| Name   | Type            | Description                                                     | Default    |
+|--------|-----------------|-----------------------------------------------------------------|------------|
+| ts     | jax.Array       | Output times. Shape = (n_times,).                               | _required_ |
+| ys     | AbstractSpecies | States at the output times. Every leaf has a leading time axis. | _required_ |
