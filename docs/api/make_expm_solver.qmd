@@ -1,0 +1,57 @@
+# make_expm_solver { #reactix.make_expm_solver }
+
+```python
+make_expm_solver(
+    t_points,
+    interpolation='linear',
+    check=True,
+    check_rtol=1e-06,
+    device=None,
+)
+```
+
+Create a JIT-compiled matrix-exponential solver for linear reactix models.
+
+Instead of integrating the ODE with diffrax, the solver writes the model as
+``du/dt = A u + B g(t)`` and advances it from one output time to the next with
+the matrix exponential of ``A``. For linear models this is much faster than an
+adaptive ODE solver, and it is exact up to the treatment of the inflow
+concentrations between output times (see ``interpolation``).
+
+The model must be linear with a time-independent state matrix: upwind
+advection (``limiter_type="upwind"``), first-order reactions, constant
+discharge and constant ``is_active`` for all boundary conditions.
+
+Only the boundary conditions (or, for a ``MixedSystem``, the inflow) may add
+time-dependent forcing, e.g. a time-dependent inflow concentration of a
+``FixedConcentrationBoundary``. All other terms that do not depend on the
+state, such as zero-order sources from reactions, must be constant in time:
+they are evaluated once at ``t_points[0]``. With ``check=True``, a violation
+is detected if it shows at one of the output times.
+
+The matrix exponential is dense, so the cost grows with the cube of the number
+of states (number of cells times number of species). The solver is practical
+up to a few thousand states. Use 64-bit floats
+(``jax.config.update("jax_enable_x64", True)``) for accurate results.
+
+## Parameters {.doc-section .doc-section-parameters}
+
+| Name          | Type                       | Description                                                                                                                                                                                                                                                                                                                                                                                     | Default    |
+|---------------|----------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------|
+| t_points      | array_like                 | Equally spaced output times. The initial state is taken to be the state at ``t_points[0]``.                                                                                                                                                                                                                                                                                                     | _required_ |
+| interpolation | (\'linear\', \'constant\') | How the inflow concentrations are treated between output times. ``"linear"`` (default) interpolates linearly between the values at the output times; this is exact for piecewise-linear inflow with kinks on the output grid. ``"constant"`` holds the value at the start of each interval; this is exact for piecewise-constant inflow (e.g. a pulse injection) with jumps on the output grid. | `"linear"` |
+| check         | bool                       | If True (default), verify at runtime that the model is affine with a time-independent state matrix by comparing the right-hand side with the extracted linear model at each output time. Raises an error otherwise.                                                                                                                                                                             | `True`     |
+| check_rtol    | float                      | Relative tolerance of the runtime check. Default is 1e-6.                                                                                                                                                                                                                                                                                                                                       | `1e-06`    |
+| device        | jax.Device                 | JAX device to run on. Default is CPU.                                                                                                                                                                                                                                                                                                                                                           | `None`     |
+
+## Returns {.doc-section .doc-section-returns}
+
+| Name   | Type     | Description                                                                                                                                                                                               |
+|--------|----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| solve  | callable | JIT-compiled function ``solve(y0, system)`` that returns an ``ExpmSolution`` with attributes ``ts`` and ``ys``. Like ``make_solver``, the result is differentiable with respect to the system parameters. |
+
+## Raises {.doc-section .doc-section-raises}
+
+| Name   | Type       | Description                                                                                                                                       |
+|--------|------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
+|        | ValueError | If ``t_points`` is not equally spaced, ``interpolation`` is unknown, or (when ``solve`` is called) the advection scheme uses a nonlinear limiter. |

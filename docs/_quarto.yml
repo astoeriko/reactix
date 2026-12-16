@@ -46,6 +46,11 @@ website:
             - quickstart.qmd
 
         - text: "---"
+        - section: Reactix guide
+          contents:
+            - guide/solver-options.qmd
+            - guide/expm-solver.qmd
+        - text: "---"
         - section: Examples
           contents:
             - examples/index.qmd
@@ -87,6 +92,8 @@ quartodoc:
         - TransportSystem
         - MixedSystem
         - make_solver
+        - make_expm_solver
+        - ExpmSolution
         - user_system_parameters
 
     - title: Species
