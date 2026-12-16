@@ -17,34 +17,34 @@ A few conditions must be fulfilled to use this method:
 ## Theory
 
 The discretized advection-dispersion-reaction equation can be written as
-$$\frac{du}{dt} = A u + B g(t),$$
-where $u$ is the state vector (size $n \times 1$), which stacks the concentrations of all species in all cells, and $A$ ($n \times n$) is the Jacobian of the right-hand side of the ODE system, accounting for transport and reaction terms.
-The term $B g(t)$ contains the forcing from boundary conditions and state-independent source and sink terms.
-$B$ is an $n \times m$ matrix and $g(t)$ an $m \times 1$ vector, where $m$ is the number of forcing terms.
-Reactix assembles both automatically: $A$ is obtained from the right-hand side by automatic differentiation, and $B$ and $g(t)$ are derived from the boundary conditions.
+$$\frac{\mathop{}\!d\mathbf{u}}{\mathop{}\!dt} = \mathbf{A} \, \mathbf{u} + \mathbf{B} \, \mathbf{g}(t),$$
+where $\mathbf{u}$ is the state vector (size $n \times 1$), which stacks the concentrations of all species in all cells, and $\mathbf{A}$ ($n \times n$) is the Jacobian of the right-hand side of the ODE system, accounting for transport and reaction terms.
+The term $\mathbf{B} \, \mathbf{g}(t)$ contains the forcing from boundary conditions and state-independent source and sink terms.
+$\mathbf{B}$ is an $n \times m$ matrix and $\mathbf{g}(t)$ an $m \times 1$ vector, where $m$ is the number of forcing terms.
+Reactix assembles both automatically: $\mathbf{A}$ is obtained from the right-hand side by automatic differentiation, and $\mathbf{B}$ and $\mathbf{g}(t)$ are derived from the boundary conditions.
 
-For the unforced (homogeneous) system, the matrix exponential directly gives the solution: $u(t + \Delta t) = \underbrace{e^{A \Delta t}}_{\Phi} u(t)$.
+For the unforced (homogeneous) system, the matrix exponential directly gives the solution: $\mathbf{u}(t + \Delta t) = \underbrace{e^{\mathbf{A} \Delta t}}_{\boldsymbol{\Phi}} \, \mathbf{u}(t)$.
 
-To integrate the forced system, we need a simplifying assumption about how $g(t)$ changes in time.
-We either treat it as piecewise constant, or we interpolate linearly between the values $g_k$ at the output times $t_k$:
-$$g(t) = g_k + r (t - t_k),$$
-where $r = (g_{k+1} - g_k) / \Delta t$ is the slope of the linear interpolation (and $r = 0$ for piecewise-constant forcing).
+To integrate the forced system, we need a simplifying assumption about how $\mathbf{g}(t)$ changes in time.
+We either treat it as piecewise constant, or we interpolate linearly between the values $\mathbf{g}_k$ at the output times $t_k$:
+$$\mathbf{g}(t) = \mathbf{g}_k + \mathbf{r} \, (t - t_k),$$
+where $\mathbf{r} = (\mathbf{g}_{k+1} - \mathbf{g}_k) / \Delta t$ is the slope of the linear interpolation (and $\mathbf{r} = \mathbf{0}$ for piecewise-constant forcing).
 
 We then apply Van Loan's trick and turn the inhomogeneous system into a homogeneous one by augmenting it with additional states.
 With the augmented state vector
-$z = \begin{pmatrix} u \\ g \\ r \end{pmatrix}$, the system becomes
-$$\frac{dz}{dt} =
+$\mathbf{z} = \begin{pmatrix} \mathbf{u} \\ \mathbf{g} \\ \mathbf{r} \end{pmatrix}$, the system becomes
+$$\frac{\mathop{}\!d\mathbf{z}}{\mathop{}\!dt} =
   \underbrace{\begin{pmatrix}
-  A & B & 0 \\
-  0 & 0 & I \\
-  0 & 0 & 0
-  \end{pmatrix}}_{N} z,
+  \mathbf{A} & \mathbf{B} & \mathbf{0} \\
+  \mathbf{0} & \mathbf{0} & \mathbf{I} \\
+  \mathbf{0} & \mathbf{0} & \mathbf{0}
+  \end{pmatrix}}_{\mathbf{N}} \, \mathbf{z},
 $$
-where $I$ is the $m \times m$ identity matrix.
+where $\mathbf{I}$ is the $m \times m$ identity matrix.
 The solution of this homogeneous system over one time step is again given by a matrix exponential,
-$$z(t_{k+1}) = e^{M} z(t_k), \qquad M = N \Delta t,$$
-and the first $n$ entries of $z(t_{k+1})$ give $u(t_{k+1})$.
-Since $A$ and $B$ do not change in time, $e^{M}$ only needs to be computed once and can then be applied at every time step.
+$$\mathbf{z}(t_{k+1}) = e^{\mathbf{M}} \, \mathbf{z}(t_k), \qquad \mathbf{M} = \mathbf{N} \, \Delta t,$$
+and the first $n$ entries of $\mathbf{z}(t_{k+1})$ give $\mathbf{u}(t_{k+1})$.
+Since $\mathbf{A}$ and $\mathbf{B}$ do not change in time, $e^{\mathbf{M}}$ only needs to be computed once and can then be applied at every time step.
 We compute it with the implementation in JAX (`jax.scipy.linalg.expm`), which uses the scaling-and-squaring method.
 
 ::: {.callout-note collapse="true"}
@@ -52,71 +52,73 @@ We compute it with the implementation in JAX (`jax.scipy.linalg.expm`), which us
 
 We can also integrate the inhomogeneous ODE system by hand using an integrating factor instead of van Loan's trick.
 
-Multiplying the ODE with $e^{-A t}$, we obtain:
+Multiplying the ODE with $e^{-\mathbf{A} t}$, we obtain:
 
-$$\underbrace{e^{-A t} \frac{du}{dt} - e^{-A t} A u}_{\frac{d}{dt}\left(e^{-A t} u\right)} = e^{-A t} B g(t)$$
+$$\underbrace{e^{-\mathbf{A} t} \, \frac{\mathop{}\!d\mathbf{u}}{\mathop{}\!dt} - e^{-\mathbf{A} t} \, \mathbf{A} \, \mathbf{u}}_{\frac{\mathop{}\!d}{\mathop{}\!dt}\left(e^{-\mathbf{A} t} \, \mathbf{u}\right)} = e^{-\mathbf{A} t} \, \mathbf{B} \, \mathbf{g}(t)$$
 
-Integration from $t_k$ to $t_{k+1} = t_k + \Delta t$  and solving for $u(t_{k+1})$ yields:
+Integration from $t_k$ to $t_{k+1} = t_k + \Delta t$  and solving for $\mathbf{u}(t_{k+1})$ yields:
 
-$$u(t_{k+1}) = \underbrace{e^{A\Delta t}}_{\Phi} u(t_k) + \int_0^{\Delta t} e^{A(\Delta t-\tau)} B g(\tau + t_k) d\tau$$
+$$\mathbf{u}(t_{k+1}) = \underbrace{e^{\mathbf{A} \Delta t}}_{\boldsymbol{\Phi}} \, \mathbf{u}(t_k) + \int_0^{\Delta t} e^{\mathbf{A} (\Delta t - \tau)} \, \mathbf{B} \, \mathbf{g}(\tau + t_k) \mathop{}\!d\tau$$
 
-Inserting $g(\tau + t_k) = g_k + \tau \frac{g_{k+1} - g_k}{\Delta t}$, the integral splits into two parts:
+Inserting $\mathbf{g}(\tau + t_k) = \mathbf{g}_k + \tau \, \frac{\mathbf{g}_{k+1} - \mathbf{g}_k}{\Delta t}$, the integral splits into two parts:
 
-$$\int_0^{\Delta t} e^{A(\Delta t-\tau)} B g(\tau + t_k) d\tau = \int_0^{\Delta t} e^{A(\Delta t-\tau)} B g_k d\tau + \int_0^{\Delta t} e^{A(\Delta t-\tau)} B \tau \frac{g_{k+1} - g_k}{\Delta t} d\tau$$
+$$\int_0^{\Delta t} e^{\mathbf{A} (\Delta t - \tau)} \, \mathbf{B} \, \mathbf{g}(\tau + t_k) \mathop{}\!d\tau = \int_0^{\Delta t} e^{\mathbf{A} (\Delta t - \tau)} \, \mathbf{B} \, \mathbf{g}_k \mathop{}\!d\tau + \int_0^{\Delta t} e^{\mathbf{A} (\Delta t - \tau)} \, \mathbf{B} \, \tau \, \frac{\mathbf{g}_{k+1} - \mathbf{g}_k}{\Delta t} \mathop{}\!d\tau$$
 
 Moving constant terms out of the integral and substituting $\sigma = \Delta t - \tau$ gives:
 
 $$
-\int_0^{\Delta t} e^{A(\Delta t-\tau)} B g_k d\tau
-+ \int_0^{\Delta t} e^{A(\Delta t-\tau)} B \tau \frac{g_{k+1} - g_k}{\Delta t} d\tau
-= \int_0^{\Delta t} e^{A\sigma} d\sigma B g_k
-+ \int_0^{\Delta t} e^{A\sigma} (\Delta t - \sigma) d\sigma B \frac{g_{k+1} - g_k}{\Delta t}
-$$
-
-Replacing the exponential terms with their series expression ($e^{A\sigma} = \sum_{k=0}^\infty \frac{1}{k!} (A\sigma)^k$), and integrating term by term yields:
-
-$$
 \begin{gathered}
-\int_0^{\Delta t} e^{A\sigma} d\sigma B g_k
-+ \int_0^{\Delta t} e^{A\sigma} (\Delta t - \sigma) d\sigma B \frac{g_{k+1} - g_k}{\Delta t}\\
-= \sum_{k=0}^\infty \frac{1}{k!}A^k \int_0^{\Delta t}\sigma^k d\sigma B g_k
-+ \sum_{k=0}^\infty \frac{1}{k!}A^k \int_0^{\Delta t}\sigma^k (\Delta t - \sigma) d\sigma B \frac{g_{k+1} - g_k}{\Delta t}\\
-= \sum_{k=0}^\infty \frac{1}{(k+1)!}A^k {\Delta t}^{k+1} B g_k
-+ \sum_{k=0}^\infty \frac{1}{(k+2)!}A^k {\Delta t}^{k+2} B \frac{g_{k+1} - g_k}{\Delta t}\\
-= \underbrace{\Delta t \varphi_1(A \Delta t) B}_{\Gamma_1} g_k
-+ \underbrace{\Delta t \varphi_2(A \Delta t) B}_{\Gamma_2} (g_{k+1} - g_k)
+\int_0^{\Delta t} e^{\mathbf{A} (\Delta t - \tau)} \, \mathbf{B} \, \mathbf{g}_k \mathop{}\!d\tau
++ \int_0^{\Delta t} e^{\mathbf{A} (\Delta t - \tau)} \, \mathbf{B} \, \tau \, \frac{\mathbf{g}_{k+1} - \mathbf{g}_k}{\Delta t} \mathop{}\!d\tau\\
+= \int_0^{\Delta t} e^{\mathbf{A} \sigma} \mathop{}\!d\sigma \, \mathbf{B} \, \mathbf{g}_k
++ \int_0^{\Delta t} e^{\mathbf{A} \sigma} \, (\Delta t - \sigma) \mathop{}\!d\sigma \, \mathbf{B} \, \frac{\mathbf{g}_{k+1} - \mathbf{g}_k}{\Delta t}
 \end{gathered}
 $$
 
-where $\varphi_1(X) = \sum_{k=0}^\infty \frac{1}{(k+1)!} X^k$ and $\varphi_2(X) = \sum_{k=0}^\infty \frac{1}{(k+2)!} X^k$.
+Replacing the exponential terms with their series expression ($e^{\mathbf{A} \sigma} = \sum_{k=0}^\infty \frac{1}{k!} \, (\mathbf{A} \sigma)^k$), and integrating term by term yields:
 
-Together, the full update for $u$ is.
+$$
+\begin{gathered}
+\int_0^{\Delta t} e^{\mathbf{A} \sigma} \mathop{}\!d\sigma \, \mathbf{B} \, \mathbf{g}_k
++ \int_0^{\Delta t} e^{\mathbf{A} \sigma} \, (\Delta t - \sigma) \mathop{}\!d\sigma \, \mathbf{B} \, \frac{\mathbf{g}_{k+1} - \mathbf{g}_k}{\Delta t}\\
+= \sum_{k=0}^\infty \frac{1}{k!} \, \mathbf{A}^k \int_0^{\Delta t} \sigma^k \mathop{}\!d\sigma \, \mathbf{B} \, \mathbf{g}_k
++ \sum_{k=0}^\infty \frac{1}{k!} \, \mathbf{A}^k \int_0^{\Delta t} \sigma^k \, (\Delta t - \sigma) \mathop{}\!d\sigma \, \mathbf{B} \, \frac{\mathbf{g}_{k+1} - \mathbf{g}_k}{\Delta t}\\
+= \sum_{k=0}^\infty \frac{1}{(k+1)!} \, \mathbf{A}^k \, {\Delta t}^{k+1} \, \mathbf{B} \, \mathbf{g}_k
++ \sum_{k=0}^\infty \frac{1}{(k+2)!} \, \mathbf{A}^k \, {\Delta t}^{k+2} \, \mathbf{B} \, \frac{\mathbf{g}_{k+1} - \mathbf{g}_k}{\Delta t}\\
+= \underbrace{\Delta t \, \varphi_1(\mathbf{A} \Delta t) \, \mathbf{B}}_{\boldsymbol{\Gamma}_1} \, \mathbf{g}_k
++ \underbrace{\Delta t \, \varphi_2(\mathbf{A} \Delta t) \, \mathbf{B}}_{\boldsymbol{\Gamma}_2} \, (\mathbf{g}_{k+1} - \mathbf{g}_k)
+\end{gathered}
+$$
 
-$$u_{k+1} = \Phi u_k + \Gamma_1 g_k + \Gamma_2 (g_{k+1} - g_k)$$
+where $\varphi_1(\mathbf{X}) = \sum_{k=0}^\infty \frac{1}{(k+1)!} \, \mathbf{X}^k$ and $\varphi_2(\mathbf{X}) = \sum_{k=0}^\infty \frac{1}{(k+2)!} \, \mathbf{X}^k$.
 
-This can be simplified to a piecewise constant forcing term by dropping the $\Gamma_2$ term.
+Together, the full update for $\mathbf{u}$ is:
 
-Even though the term $\Gamma_1$ and $\Gamma_2$ cannot be computed directly, this result is useful because it helps to understand the structure of $e^M$.
+$$\mathbf{u}_{k+1} = \boldsymbol{\Phi} \, \mathbf{u}_k + \boldsymbol{\Gamma}_1 \, \mathbf{g}_k + \boldsymbol{\Gamma}_2 \, (\mathbf{g}_{k+1} - \mathbf{g}_k)$$
+
+This can be simplified to a piecewise constant forcing term by dropping the $\boldsymbol{\Gamma}_2$ term.
+
+Even though the terms $\boldsymbol{\Gamma}_1$ and $\boldsymbol{\Gamma}_2$ cannot be computed directly, this result is useful because it helps to understand the structure of $e^{\mathbf{M}}$.
 
 Since
 
-$$M^j =
+$$\mathbf{M}^j =
 \begin{pmatrix}
-(A\Delta t)^j & (A\Delta t)^{j-1}B\Delta t & (A\Delta t)^{j-2}B\Delta t\\
-0 & 0 & 0\\
-0 & 0 & 0
+(\mathbf{A} \Delta t)^j & (\mathbf{A} \Delta t)^{j-1} \, \mathbf{B} \, \Delta t & (\mathbf{A} \Delta t)^{j-2} \, \mathbf{B} \, \Delta t\\
+\mathbf{0} & \mathbf{0} & \mathbf{0}\\
+\mathbf{0} & \mathbf{0} & \mathbf{0}
 \end{pmatrix}
 \qquad \text{for } j\geq 2,
 $$
 
-the matrix exponential of $M$ is:
+the matrix exponential of $\mathbf{M}$ is:
 
-$$e^M = \sum_{k=0}^\infty \frac{1}{k!}M^k =
-I + M + \sum_{k=2}^\infty \frac{1}{k!}M^k=
+$$e^{\mathbf{M}} = \sum_{k=0}^\infty \frac{1}{k!} \, \mathbf{M}^k =
+\mathbf{I} + \mathbf{M} + \sum_{k=2}^\infty \frac{1}{k!} \, \mathbf{M}^k =
 \begin{pmatrix}
-\Phi & \Gamma_1 & \Gamma_2\\
-0 & 1 & 1\\
-0 & 0 & 1
+\boldsymbol{\Phi} & \boldsymbol{\Gamma}_1 & \boldsymbol{\Gamma}_2\\
+\mathbf{0} & \mathbf{I} & \mathbf{I}\\
+\mathbf{0} & \mathbf{0} & \mathbf{I}
 \end{pmatrix}
 $$
 :::
